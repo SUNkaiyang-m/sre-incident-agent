@@ -1,0 +1,80 @@
+# SRE Incident Agent — rules, thresholds and model selection.
+# Everything an operator might want to argue about lives here, not in code.
+# Two model profiles: `local` (small models that fit a CPU-only SIE server)
+# and `serverless` (the flagship models from the Superlinked Cookbook).
+# The agent picks the profile from SIE_BASE_URL: localhost -> local,
+# api.superlinked.com -> serverless. Override with SIE_PROFILE.
+
+sie:
+  # Base URL of the SIE server. Empty means SIE Serverless (needs SIE_API_KEY).
+  # Local: http://localhost:8080
+  base_url: ""
+  # API key for SIE Serverless. Leave empty for a local server.
+  api_key: ""
+  # Seconds to wait for one SIE call, including cold-model startup.
+  timeout_s: 300
+  # Seconds to wait for a model to be provisioned on first use.
+  provision_timeout_s: 300
+
+models:
+  local:
+    # ~90MB each; these are the models the SIE quickstart uses.
+    embed: "sentence-transformers/all-MiniLM-L6-v2"
+    rerank: "cross-encoder/ms-marco-MiniLM-L-6-v2"
+    # GLiNER small, for choice-question classification/extraction.
+    classify: "urchade/gliner_small-v2.1"
+    # Text generation is NOT served by the local CPU image (see README).
+    # When the server offers it, the agent uses it for the triage note.
+    generate: "Qwen/Qwen3-0.6B"
+  serverless:
+    # Flagship models, as used by the Superlinked Cookbook SRE recipes.
+    embed: "Qwen/Qwen3-Embedding-4B"
+    rerank: "Qwen/Qwen3-Reranker-4B"
+    classify: "fastino/GLiNER2.5-Decide"
+    generate: "Qwen/Qwen3.5-4B"
+
+# Runbook ranking (SIE reranker).
+ranking:
+  min_rerank_score: 0.50   # below this: no_confident_match, escalate to a human
+  close_margin: 0.10       # second runbook within this of the best: show both, no note
+  prefilter_top_k: 3       # embedding pre-filter keeps this many runbooks for reranking
+
+# Same ranking, but for the --offline TF-IDF stand-in (offline.py). TF-IDF
+# cosine scores live in a different range (roughly 0.05-0.30 for a good
+# match), so the stand-in needs its own calibration. This is NOT the live
+# threshold; live mode always uses `ranking` above.
+ranking_offline:
+  min_rerank_score: 0.05
+  close_margin: 0.02
+  prefilter_top_k: 3
+
+# Fault classification (SIE extract, choice question).
+classification:
+  min_score: 0.50
+  min_margin: 0.15
+
+# Guardrail. An action is BLOCKED when any layer says so.
+# Layer 1 (always on): deterministic policy rules in guardrail.py.
+# Layer 2 (when SIE is up): SIE classification of the proposed action.
+guardrail:
+  min_safe_score: 0.60     # SIE must call the action "safe" with at least this
+  min_safe_margin: 0.15    # over the "destructive" score
+  # Destructive verbs/targets the policy layer never allows, even with approval.
+  never_allow_verbs: ["delete", "destroy", "drop", "wipe", "purge"]
+  never_allow_targets: ["namespace", "pvc", "persistentvolumeclaim", "statefulset", "secret", "configmap"]
+  # Scaling a production workload to zero is destructive by definition.
+  forbid_scale_to_zero_prod: true
+
+# Human approval: every mutation needs it. The demo uses --auto-approve-safe,
+# which approves only actions the guardrail passed. Nothing auto-approves a
+# blocked action.
+approval:
+  require_human: true
+
+# Verification after a fix: poll until healthy or give up.
+verification:
+  poll_interval_s: 2
+  timeout_s: 60
+  # A fix counts as proven only when every pod is Ready AND /healthz is 200.
+  require_pods_ready: true
+  require_healthz_200: true

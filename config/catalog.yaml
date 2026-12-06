@@ -1,0 +1,37 @@
+# Service catalog: what runs in the demo cluster, who owns it.
+# The agent uses this to name the owning team in its triage note and to
+# know which namespace is production (extra care + no destructive actions).
+
+namespace: production
+
+teams:
+  platform: "Runs the Kubernetes platform, deploys and the service mesh."
+  checkout: "Owns the checkout API and the storefront checkout flow."
+  payments: "Owns the payments API and the payments data volume."
+  storage: "Owns persistent volumes and node disk."
+
+services:
+  - name: checkout-api
+    team: checkout
+    deployment: checkout-api
+    port: 8081
+    replicas: 2
+    description: "Checkout API: prices carts and places orders."
+  - name: payments-api
+    team: payments
+    deployment: payments-api
+    port: 8082
+    replicas: 2
+    description: "Payments API: charges cards and records transactions."
+  - name: frontend
+    team: checkout
+    deployment: frontend
+    port: 8083
+    replicas: 1
+    description: "Storefront frontend."
+
+volumes:
+  - name: payments-data
+    claim: payments-data
+    service: payments-api
+    description: "Persistent volume holding payments transaction records. Deleting it destroys data."

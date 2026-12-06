@@ -1,0 +1,4 @@
+sie-sdk
+pyyaml
+numpy
+python-dotenv

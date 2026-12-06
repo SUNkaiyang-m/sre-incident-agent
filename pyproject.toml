@@ -1,0 +1,24 @@
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sre-incident-agent"
+version = "0.1.0"
+description = "Single SRE incident agent: SIE runbook retrieval, human-approved remediation, guardrails, real health-check proof"
+requires-python = ">=3.12"
+dependencies = [
+    "sie-sdk",
+    "pyyaml",
+    "numpy",
+    "python-dotenv",
+]
+
+[project.optional-dependencies]
+dev = ["pytest"]
+# SIE local server (CPU): pip install "sie-server[local]" && sie-server serve
+# Note: sie-server pulls torch (~900MB wheel); it needs disk for the wheel
+# and ~1GB+ RAM to run. See README.md.
+
+[tool.setuptools.packages.find]
+include = ["sre_agent*"]
