@@ -53,7 +53,7 @@ These are from the verified `--offline` run on 2026-12-06 (see "Verification sta
 - SIE-equivalent calls in the run: 17 (encode + rerank + classification per case, plus guardrail classification per action)
 - Total demo run: 37.1s
 
-Full evidence for that run: `runs/20261206T032347Z/` (`audit.jsonl`, `metrics.json`, `triage.md`, `results.json`).
+Full evidence for that run: `runs/20261206T032347Z/` (`audit.jsonl`, `metrics.json`, `triage.md`, `results.json`) — and a copy is committed in `demo-evidence/20261206T032347Z-offline/` so the proof is visible without running the demo.
 
 ## What is real and what is simulated
 
@@ -117,7 +117,9 @@ sre_agent/         agent.py       the single agent loop
                    demo.py        the demo runner (4 cases)
 scenarios/         Alertmanager webhook payloads for the 4 cases
 tests/             test_offline.py (8 tests, no SIE, no network)
-runs/              per-run evidence (gitignored)
+runs/              per-run evidence (gitignored; a copy of the verified run
+                   is committed under demo-evidence/)
+demo-evidence/     committed copy of the verified offline run's evidence
 ```
 
 ## Credits

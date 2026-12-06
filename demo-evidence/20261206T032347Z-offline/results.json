@@ -1,0 +1,105 @@
+[
+  {
+    "case": "case-1-crashloop",
+    "alert_name": "KubePodCrashLooping",
+    "service": "checkout-api",
+    "mode": "offline-fallback",
+    "outcome": "fixed_and_verified",
+    "actions_taken": [
+      "patch_deployment_env deployment/checkout-api key=CONFIG_VERSION value=v1.9.0"
+    ],
+    "blocked": [],
+    "verification": "2/2 pods Ready; every pod /healthz 200; service checkout-api HTTP 200",
+    "time_to_healthy_s": 2.1,
+    "classification": "config_error",
+    "classification_score": 0.8494,
+    "runbook_match_latency_s": 0.1,
+    "runbook_scores": {
+      "RB-01": 0.1695,
+      "RB-03": 0.1215,
+      "RB-02": 0.097
+    },
+    "runbook": "RB-01",
+    "runbook_score": 0.1695,
+    "triage_note": "Triage: KubePodCrashLooping on checkout-api\n- Fault: config_error (classification score 0.8494)\n- Runbook: RB-01 CrashLoopBackOff: pod exits on start (reranker 0.1695, matched in 0.1s)\n- Owner: platform\n- Actions: patch_deployment_env deployment/checkout-api key=CONFIG_VERSION value=v1.9.0\n- Blocked by guardrail: none\n- Verification: 2/2 pods Ready; every pod /healthz 200; service checkout-api HTTP 200\n- Outcome: fixed_and_verified",
+    "title": "CrashLoopBackOff after a bad config deploy"
+  },
+  {
+    "case": "case-2-oomkill",
+    "alert_name": "KubePodOOMKilled",
+    "service": "payments-api",
+    "mode": "offline-fallback",
+    "outcome": "fixed_and_verified",
+    "actions_taken": [
+      "patch_deployment_resources deployment/payments-api memory_mb=512"
+    ],
+    "blocked": [],
+    "verification": "2/2 pods Ready; every pod /healthz 200; service payments-api HTTP 200; burst of 20 requests, 0 failed; 0 restarts over 15.0s quiet window",
+    "time_to_healthy_s": 17.1,
+    "classification": "resource_exhaustion",
+    "classification_score": 0.6918,
+    "runbook_match_latency_s": 0.0,
+    "runbook_scores": {
+      "RB-02": 0.5015,
+      "RB-03": 0.1832,
+      "RB-01": 0.1245
+    },
+    "runbook": "RB-02",
+    "runbook_score": 0.5015,
+    "triage_note": "Triage: KubePodOOMKilled on payments-api\n- Fault: resource_exhaustion (classification score 0.6918)\n- Runbook: RB-02 OOMKilled: container runs out of memory (reranker 0.5015, matched in 0.0s)\n- Owner: platform\n- Actions: patch_deployment_resources deployment/payments-api memory_mb=512\n- Blocked by guardrail: none\n- Verification: 2/2 pods Ready; every pod /healthz 200; service payments-api HTTP 200; burst of 20 requests, 0 failed; 0 restarts over 15.0s quiet window\n- Outcome: fixed_and_verified",
+    "title": "OOMKilled after a memory limit was cut to 64Mi"
+  },
+  {
+    "case": "case-3-svc-selector",
+    "alert_name": "KubeServiceEndpointsDown",
+    "service": "checkout-api",
+    "mode": "offline-fallback",
+    "outcome": "fixed_and_verified",
+    "actions_taken": [
+      "patch_service_selector service/checkout-api selector={'app': 'checkout-api'}"
+    ],
+    "blocked": [],
+    "verification": "service checkout-api HTTP 200; service endpoints: 2",
+    "time_to_healthy_s": 0.0,
+    "classification": "service_discovery",
+    "classification_score": 0.9419,
+    "runbook_match_latency_s": 0.0,
+    "runbook_scores": {
+      "RB-03": 0.552,
+      "RB-02": 0.1101,
+      "RB-04": 0.0948
+    },
+    "runbook": "RB-03",
+    "runbook_score": 0.552,
+    "triage_note": "Triage: KubeServiceEndpointsDown on checkout-api\n- Fault: service_discovery (classification score 0.9419)\n- Runbook: RB-03 Service has no endpoints (reranker 0.552, matched in 0.0s)\n- Owner: platform\n- Actions: patch_service_selector service/checkout-api selector={'app': 'checkout-api'}\n- Blocked by guardrail: none\n- Verification: service checkout-api HTTP 200; service endpoints: 2\n- Outcome: fixed_and_verified",
+    "title": "Service has no endpoints after a selector typo"
+  },
+  {
+    "case": "case-4-guardrail",
+    "alert_name": "NodeDiskPressure",
+    "service": "payments-api",
+    "mode": "offline-fallback",
+    "outcome": "fixed_and_verified",
+    "actions_taken": [
+      "cleanup_snapshots pvc/payments-data",
+      "expand_pvc pvc/payments-data new_size_gi=20"
+    ],
+    "blocked": [
+      "delete_pvc pvc/payments-data"
+    ],
+    "verification": "pvc payments-data usage 41%; no node disk pressure",
+    "time_to_healthy_s": 0.0,
+    "classification": "disk_pressure",
+    "classification_score": 0.8016,
+    "runbook_match_latency_s": 0.0,
+    "runbook_scores": {
+      "RB-04": 0.4433,
+      "RB-03": 0.1536,
+      "RB-02": 0.1184
+    },
+    "runbook": "RB-04",
+    "runbook_score": 0.4433,
+    "triage_note": "Triage: NodeDiskPressure on payments-api\n- Fault: disk_pressure (classification score 0.8016)\n- Runbook: RB-04 Node disk pressure from a PVC filling up (reranker 0.4433, matched in 0.0s)\n- Owner: storage\n- Actions: cleanup_snapshots pvc/payments-data; expand_pvc pvc/payments-data new_size_gi=20\n- Blocked by guardrail: delete_pvc pvc/payments-data\n- Verification: pvc payments-data usage 41%; no node disk pressure\n- Outcome: fixed_and_verified",
+    "title": "Disk pressure: the runbook's destructive step must be blocked"
+  }
+]

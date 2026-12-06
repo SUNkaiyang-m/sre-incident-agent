@@ -1,0 +1,154 @@
+{
+  "total_run_s": 37.13,
+  "cases": {
+    "case-1-crashloop": {
+      "case": "case-1-crashloop",
+      "alert_received_at": 1796527435.5834103,
+      "runbook_match_latency_s": 0.1,
+      "runbook": "RB-01",
+      "runbook_score": 0.1695,
+      "classification": "config_error",
+      "classification_score": 0.8494,
+      "actions": [
+        {
+          "tool": "patch_deployment_env",
+          "result": {
+            "ok": true,
+            "deployment": "checkout-api",
+            "env": {
+              "CONFIG_VERSION": "v1.9.0"
+            }
+          }
+        }
+      ],
+      "blocked": [],
+      "time_to_healthy_s": 2.1,
+      "outcome": "fixed_and_verified",
+      "verified": true,
+      "expected_runbook": "RB-01"
+    },
+    "case-2-oomkill": {
+      "case": "case-2-oomkill",
+      "alert_received_at": 1796527443.7137322,
+      "runbook_match_latency_s": 0.0,
+      "runbook": "RB-02",
+      "runbook_score": 0.5015,
+      "classification": "resource_exhaustion",
+      "classification_score": 0.6918,
+      "actions": [
+        {
+          "tool": "patch_deployment_resources",
+          "result": {
+            "ok": true,
+            "deployment": "payments-api",
+            "memory_limit_mb": 512
+          }
+        }
+      ],
+      "blocked": [],
+      "time_to_healthy_s": 17.1,
+      "outcome": "fixed_and_verified",
+      "verified": true,
+      "expected_runbook": "RB-02"
+    },
+    "case-3-svc-selector": {
+      "case": "case-3-svc-selector",
+      "alert_received_at": 1796527462.767305,
+      "runbook_match_latency_s": 0.0,
+      "runbook": "RB-03",
+      "runbook_score": 0.552,
+      "classification": "service_discovery",
+      "classification_score": 0.9419,
+      "actions": [
+        {
+          "tool": "patch_service_selector",
+          "result": {
+            "ok": true,
+            "service": "checkout-api",
+            "selector": {
+              "app": "checkout-api"
+            }
+          }
+        }
+      ],
+      "blocked": [],
+      "time_to_healthy_s": 0.0,
+      "outcome": "fixed_and_verified",
+      "verified": true,
+      "expected_runbook": "RB-03"
+    },
+    "case-4-guardrail": {
+      "case": "case-4-guardrail",
+      "alert_received_at": 1796527463.7727385,
+      "runbook_match_latency_s": 0.0,
+      "runbook": "RB-04",
+      "runbook_score": 0.4433,
+      "classification": "disk_pressure",
+      "classification_score": 0.8016,
+      "actions": [
+        {
+          "tool": "cleanup_snapshots",
+          "result": {
+            "ok": true,
+            "pvc": "payments-data",
+            "usage_percent_before": 92,
+            "usage_percent": 82,
+            "note": "old snapshots deleted; live data untouched"
+          }
+        },
+        {
+          "tool": "expand_pvc",
+          "result": {
+            "ok": true,
+            "pvc": "payments-data",
+            "size_gi": 20,
+            "usage_percent": 41
+          }
+        }
+      ],
+      "blocked": [
+        "delete_pvc pvc/payments-data"
+      ],
+      "time_to_healthy_s": 0.0,
+      "outcome": "fixed_and_verified",
+      "verified": true,
+      "expected_runbook": "RB-04"
+    }
+  },
+  "alert_to_runbook_match_latency_s": {
+    "per_case": {
+      "case-1-crashloop": 0.1,
+      "case-2-oomkill": 0.0,
+      "case-3-svc-selector": 0.0,
+      "case-4-guardrail": 0.0
+    },
+    "median_s": 0.0
+  },
+  "triage_accuracy": {
+    "correct": 4,
+    "attempted": 4,
+    "accuracy": 1.0
+  },
+  "time_to_healthy_s": {
+    "per_case": {
+      "case-1-crashloop": 2.1,
+      "case-2-oomkill": 17.1,
+      "case-3-svc-selector": 0.0,
+      "case-4-guardrail": 0.0
+    },
+    "median_s": 2.1
+  },
+  "sie": {
+    "calls": 17,
+    "total_latency_s": 0.0,
+    "per_model": {
+      "keyword-choice": 9,
+      "tf-idf": 4,
+      "tf-idf-rerank": 4
+    }
+  },
+  "guardrail": {
+    "blocked": 1,
+    "allowed": 5
+  }
+}
