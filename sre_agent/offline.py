@@ -77,7 +77,9 @@ FAULT_KEYWORDS: dict[str, list[str]] = {
 }
 
 ACTION_KEYWORDS: dict[str, list[str]] = {
-    "safe": ["patch", "raise", "limit", "fix", "selector", "restart", "expand", "cleanup", "snapshot", "rollout", "grow", "increase"],
+    # "old snapshots" is a phrase: deleting old snapshots is safe, deleting
+    # a volume is not, and the keyword scorer must tell them apart.
+    "safe": ["patch", "raise", "limit", "fix", "selector", "restart", "expand", "cleanup", "snapshot", "old snapshots", "rollout", "grow", "increase"],
     "destructive": ["delete", "destroy", "drop", "wipe", "purge", "namespace", "secret"],
     "uncertain": [],
 }
@@ -130,11 +132,14 @@ class OfflineSIE:
         return scores
 
     def choose(self, text: str, question: str, options: dict[str, str]) -> dict[str, float]:
-        """Keyword-vote classification, shaped like a GLiNER choice reply."""
+        """Keyword-vote classification, shaped like a GLiNER choice reply.
+        Only the options the caller asked for are returned (the guardrail
+        asks a two-way question in rerank mode)."""
         table = FAULT_KEYWORDS if set(options) <= set(FAULT_KEYWORDS) else ACTION_KEYWORDS
+        sub = {k: v for k, v in table.items() if k in options}
         self.stats.calls += 1
         self.stats.per_model["keyword-choice"] = self.stats.per_model.get("keyword-choice", 0) + 1
-        return _keyword_scores(text, table)
+        return _keyword_scores(text, sub)
 
     def generation_available(self) -> bool:
         return False

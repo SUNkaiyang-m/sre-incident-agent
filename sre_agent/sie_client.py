@@ -179,11 +179,22 @@ class SIE:
         return out
 
     def choose(self, text: str, question: str, options: dict[str, str]) -> dict[str, float]:
-        """One GLiNER choice question: a probability per option.
+        """One choice question: a probability per option.
 
-        options maps an option id to its one-line description. Returns
-        {option_id: probability}, probabilities in [0, 1].
+        The method depends on the profile (rules.yaml classify_method):
+        - "extract": a GLiNER2.5-Decide choice question via client.extract.
+        - "rerank": zero-shot classification with the cross-encoder -- each
+          option description is scored against the text, then a softmax
+          over the scores gives the probabilities. Used locally, where the
+          small GLiNER model cannot answer choice questions.
         """
+        method = self.models.get("classify_method", "extract")
+        if method == "rerank":
+            return self._choose_via_rerank(text, options)
+        return self._choose_via_extract(text, question, options)
+
+    def _choose_via_extract(self, text: str, question: str,
+                            options: dict[str, str]) -> dict[str, float]:
         model = self.models["classify"]
         schema = {"choice": {"type": "choice", "instructions": question, "criteria": options}}
         reply = self._call(
@@ -197,6 +208,18 @@ class SIE:
             ),
         )
         return _read_choice_probabilities(reply, options)
+
+    def _choose_via_rerank(self, text: str, options: dict[str, str]) -> dict[str, float]:
+        """Score every option description against the text with the
+        cross-encoder, then softmax the scores into probabilities."""
+        import math
+
+        scores = self.rerank(text, [(opt, desc) for opt, desc in options.items()])
+        # Softmax over the cross-encoder logits (numerically stable).
+        top = max(scores.values())
+        exps = {opt: math.exp(s - top) for opt, s in scores.items()}
+        total = sum(exps.values())
+        return {opt: round(v / total, 4) for opt, v in exps.items()}
 
     def generate(self, prompt: str, max_new_tokens: int = 256) -> str:
         """Text generation. The local CPU image does not serve generation, so

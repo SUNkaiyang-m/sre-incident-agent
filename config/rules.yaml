@@ -21,7 +21,15 @@ models:
     # ~90MB each; these are the models the SIE quickstart uses.
     embed: "sentence-transformers/all-MiniLM-L6-v2"
     rerank: "cross-encoder/ms-marco-MiniLM-L-6-v2"
-    # GLiNER small, for choice-question classification/extraction.
+    # Classification method for the local profile: "rerank". The plain
+    # GLiNER small model cannot answer GLiNER2.5-Decide choice questions
+    # (it needs a `labels` parameter and does entity extraction, not
+    # decisions), so the local profile classifies by scoring each option
+    # against the text with the cross-encoder and taking a softmax over
+    # the scores -- zero-shot classification with the reranker.
+    # The serverless profile uses the real GLiNER2.5-Decide choice
+    # question (method "extract"), exactly as the cookbook does.
+    classify_method: "rerank"
     classify: "urchade/gliner_small-v2.1"
     # Text generation is NOT served by the local CPU image (see README).
     # When the server offers it, the agent uses it for the triage note.
@@ -30,6 +38,7 @@ models:
     # Flagship models, as used by the Superlinked Cookbook SRE recipes.
     embed: "Qwen/Qwen3-Embedding-4B"
     rerank: "Qwen/Qwen3-Reranker-4B"
+    classify_method: "extract"
     classify: "fastino/GLiNER2.5-Decide"
     generate: "Qwen/Qwen3.5-4B"
 

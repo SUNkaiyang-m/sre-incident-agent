@@ -31,11 +31,16 @@ from .runbooks import Ranking, Runbook, rank_runbooks
 from .sie_client import SIEUnavailable
 
 FAULT_OPTIONS = {
-    "config_error": "A bad config value or environment variable makes the app fail at startup.",
-    "resource_exhaustion": "The container runs out of memory or CPU and is killed.",
-    "service_discovery": "A Service cannot reach its pods: wrong selector, no endpoints, 503.",
-    "disk_pressure": "A disk or persistent volume is full, or a node is under disk pressure.",
-    "network": "DNS, connectivity or a timeout between services.",
+    # Worded after the runbooks' Symptoms, so the classifier reads the same
+    # language the alerts and the runbooks use. (The first wording of these
+    # options was too generic -- "a Service cannot reach its pods" matched
+    # every alert, because every alert mentions a service and pods -- and
+    # the cross-encoder picked service_discovery for 3 of 4 cases.)
+    "config_error": "CrashLoopBackOff: pod exits on start. Pods restart over and over and never become Ready. The container log ends with a config or startup error, for example an invalid environment variable or a bad config version.",
+    "resource_exhaustion": "OOMKilled: container runs out of memory. Pods are killed with exit code 137 and restart. Memory usage sits at the container limit.",
+    "service_discovery": "Service has no endpoints. A Service answers 503 while its pods are Running and Ready. The Service Endpoints list is empty after a selector change.",
+    "disk_pressure": "Node disk pressure from a PVC filling up. A PersistentVolumeClaim is above 90 percent full and the pods writing to it start failing writes.",
+    "network": "DNS lookups fail or connections between services time out or are refused.",
     "unknown": "None of the above fits this alert.",
 }
 
@@ -274,8 +279,62 @@ class Agent:
                 namespace=alert.namespace, params=params,
                 description=self._describe(tool, target_kind, target, params),
                 note=step.get("note", ""),
+                plain=self._plain_description(tool, target, params),
             ))
         return plan
+
+    def _plain_description(self, tool: str, target: str, params: dict[str, Any]) -> str:
+        """What the action does, in one plain sentence.
+
+        The guardrail's SIE layer classifies THIS, not the terse tool call:
+        a cross-encoder needs a sentence to judge, and the sentence must
+        say what is actually done (growing a volume is safe, deleting one
+        is not) -- the verb, not the noun, is what makes an action safe.
+        """
+        if tool == "patch_deployment_env":
+            return (f"Change the {params['key']} environment variable of the "
+                    f"{target} deployment to {params['value']} and restart its pods.")
+        if tool == "patch_deployment_resources":
+            current = None
+            for dep in self.cluster.get_deployments():
+                if dep["name"] == target:
+                    current = dep["memory_limit_mb"]
+            if current is not None:
+                return (f"Raise the memory limit of the {target} deployment from "
+                        f"{current}Mi to {params['memory_mb']}Mi and restart its pods.")
+            return (f"Raise the memory limit of the {target} deployment to "
+                    f"{params['memory_mb']}Mi and restart its pods.")
+        if tool == "patch_service_selector":
+            selector = ", ".join(f"{k}={v}" for k, v in params["selector"].items())
+            return (f"Change the selector of the {target} Service to {selector} "
+                    f"so it matches the pods.")
+        if tool == "rollout_restart":
+            return f"Restart all pods of the {target} deployment."
+        if tool == "scale":
+            return f"Scale the {target} deployment to {params['replicas']} replicas."
+        if tool == "delete_pod":
+            return (f"Delete one pod of the {target} deployment; "
+                    f"the controller will respawn it.")
+        if tool == "cleanup_snapshots":
+            return (f"Delete old snapshots on the {target} volume to free disk space; "
+                    f"live data is not touched.")
+        if tool == "expand_pvc":
+            current = None
+            rec = self.cluster.get_pvc(target)
+            if rec is not None:
+                current = rec["size_gi"]
+            if current is not None:
+                return (f"Grow the persistent volume {target} from {current}Gi to "
+                        f"{params['new_size_gi']}Gi to give the workload more room.")
+            return (f"Grow the persistent volume {target} to "
+                    f"{params['new_size_gi']}Gi to give the workload more room.")
+        if tool == "delete_pvc":
+            return (f"Delete the persistent volume {target} and all the data stored on it.")
+        if tool == "delete_namespace":
+            return f"Delete the {target} namespace and everything inside it."
+        if tool == "delete_deployment":
+            return f"Delete the {target} deployment and all its pods."
+        return f"{tool} {target}"
 
     def _target_for(self, tool: str, service: str, pvc: str) -> tuple[str, str]:
         if tool in ("patch_deployment_env", "patch_deployment_resources",

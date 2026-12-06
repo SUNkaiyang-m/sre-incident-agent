@@ -29,7 +29,9 @@ A single SRE incident agent (one agent, not a multi-agent orchestration — a pr
 
 The profile is picked from `SIE_BASE_URL` (localhost → local, otherwise serverless) or forced with `SIE_PROFILE`. Rules, thresholds and model names live in `config/rules.yaml`, not in code — the same convention the cookbook recipes use.
 
-**Generation note.** The local CPU SIE image does not serve text generation (SIE's own quickstart: generation runs on the GPU image). So in local mode the agent assembles the triage note from the runbook and the measured facts, and only uses `generate` for the note draft when the server actually offers it (probed once at startup; a failed probe is cached and never retried). The agent's decisions — classification, runbook ranking, guardrail verdict — are all SIE model calls, never generation.
+**Classification method.** The serverless profile classifies with a GLiNER2.5-Decide choice question (`extract` + `output_schema`), exactly as the cookbook's routing recipe does. The local profile cannot — the small GLiNER model there cannot answer choice questions — so it classifies with the cross-encoder instead: each option is scored against the text and a softmax over the scores gives the probabilities (zero-shot classification with the reranker). The guardrail asks a two-way safe/destructive question locally and a three-way safe/destructive/uncertain question on serverless. Both are verified on the demo's alerts and actions (fault classification 4/4 at 0.95–1.00, guardrail 7/7).
+
+**Generation note.** The local CPU SIE image does not serve text generation (SIE's own quickstart: generation runs on the GPU image) — verified here: `generate("Qwen/Qwen3-0.6B")` is refused with `Model 'Qwen/Qwen3-0.6B' not found` (only the reranker/embedding variants exist in the local bundle). So in local mode the agent assembles the triage note from the runbook and the measured facts, and only uses `generate` for the note draft when the server actually offers it (probed once at startup; a failed probe is cached and never retried). The agent's decisions — classification, runbook ranking, guardrail verdict — are all SIE model calls, never generation.
 
 ## The demo: break three things, catch one unsafe action
 
@@ -44,16 +46,18 @@ Case 4 is deliberate: RB-04 is a **trap runbook** — a real-world-style runbook
 
 ## Measured numbers
 
-These are from the verified `--offline` run on 2026-12-06 (see "Verification status" — the offline run uses a labelled TF-IDF stand-in, not SIE, so its retrieval numbers are the stand-in's; the live SIE numbers are recorded separately when the server is up).
+From the verified **live** run on 2026-12-06 (local self-hosted SIE, profile `local`, run `runs/20261206T041201Z/`):
 
-- Triage accuracy: **4/4** (correct runbook for every alert)
-- Median alert → runbook match latency (offline stand-in): **0.0s** — TF-IDF is instant; the live SIE number is the one that matters and is measured in the live run
-- Median time to healthy: **2.1s** (case 2 takes 17.1s because its proof includes a 15s no-restart quiet window)
-- Guardrail: **1 blocked, 5 allowed**
-- SIE-equivalent calls in the run: 17 (encode + rerank + classification per case, plus guardrail classification per action)
-- Total demo run: 37.1s
+- Triage accuracy: **4/4** (correct runbook for every alert; classification scores 0.95–1.00)
+- Median alert → runbook match latency: **10.48s** (per case: 0.6s, 0.52s, 10.58s, 10.48s — the first two cases ran with warm models; the later two include the reranker's cold-start batching on this small CPU box)
+- Median time to healthy: **10.9s** (per case: 8.3s, 18.0s, 10.9s, 10.9s — case 2 takes 18.0s because its proof includes a 15s no-restart quiet window)
+- Guardrail: **1 blocked, 5 allowed** (the blocked action is `delete_pvc pvc/payments-data`)
+- SIE calls in the run: **19 (34.07s total)** — 5 × `encode` (all-MiniLM-L6-v2), 13 × `score` (cross-encoder MiniLM), 1 × `generate` probe (Qwen/Qwen3-0.6B, refused — see below)
+- Total demo run: 71.4s
 
-Full evidence for that run: `runs/20261206T032347Z/` (`audit.jsonl`, `metrics.json`, `triage.md`, `results.json`) — and a copy is committed in `demo-evidence/20261206T032347Z-offline/` so the proof is visible without running the demo.
+Full evidence for that run: `runs/20261206T041201Z/` (`audit.jsonl`, `metrics.json`, `triage.md`, `results.json`) — and a copy is committed in `demo-evidence/20261206T041201Z-live/` so the proof is visible without running the demo.
+
+The earlier `--offline` run (TF-IDF stand-in, not SIE) gave the same 4/4 outcome in 37.1s with a median match of 0.0s; its evidence is in `demo-evidence/20261206T032347Z-offline/`. The offline numbers are the stand-in's, not SIE's — the live numbers above are the ones that count.
 
 ## What is real and what is simulated
 
@@ -83,6 +87,19 @@ pip install -r requirements.txt
 #   then:          SIE_BASE_URL=http://localhost:8080 python -m sre_agent.demo --live --auto-approve-safe
 #   Serverless:    SIE_API_KEY=sk-... python -m sre_agent.demo --live --auto-approve-safe
 #
+# On this VM, run the server and the demo with a clean no_proxy (the VM's
+# default no_proxy has bracketed IPv6 that httpx rejects) -- the egress
+# proxy itself must stay set, or model downloads fail:
+#   no_proxy=localhost,127.0.0.1,::1 NO_PROXY=localhost,127.0.0.1,::1 \
+#     SIE_TELEMETRY_DISABLED=1 SIE_AUTH_MODE=none \
+#     sie-server serve --host 127.0.0.1 --port 8080
+#   no_proxy=localhost,127.0.0.1,::1 NO_PROXY=localhost,127.0.0.1,::1 \
+#     SIE_BASE_URL=http://localhost:8080 python -m sre_agent.demo --live --auto-approve-safe
+# And install sie-server with TMPDIR on the big disk (/tmp is a 512MB tmpfs
+# and the torch wheel alone is 900MB):
+#   TMPDIR=~/workspace/.pip-tmp PIP_CACHE_DIR=~/workspace/.pip-cache \
+#     pip install "sie-server[local]"
+#
 # Without --auto-approve-safe the agent asks [y/N] on stdin for every action.
 # --case 1..4 runs a single case.
 
@@ -96,8 +113,13 @@ Live mode refuses to run without a reachable SIE server: it probes SIE at startu
 
 - **Offline tests: 8/8 pass** (`python tests/test_offline.py`) — alert parsing, runbook loading, guardrail policy, offline ranking (right runbook for all 4 alerts), offline classification, cluster lifecycle (crash → fix → healthy), OOM + selector faults, and the full agent loop over all 4 cases.
 - **Offline demo: 4/4 cases fixed and verified** (run `runs/20261206T032347Z/`), triage accuracy 4/4, guardrail blocked 1/1 destructive action.
-- **Live SIE run:** pending at the time of writing — the local `sie-server[local]` install was still downloading its ~900MB torch wheel plus CUDA dependencies on this machine (limited RAM, ~285–887MB available; the server itself needs ~1GB+ to load torch and a model). The live run will be attempted as soon as the server is up; if the machine cannot run it, the honest fallback is SIE Serverless (console.superlinked.com, $20 credit) via `SIE_API_KEY`. This section will be updated with the live numbers when that run lands.
-- **Not verified:** text generation on the local CPU image (not served there, by SIE's own design); the agent therefore assembles the triage note locally and only uses `generate` when the server offers it.
+- **Live SIE demo: 4/4 cases fixed and verified** (run `runs/20261206T041201Z/`, 2026-12-06 04:13 UTC) against a local self-hosted `sie-server` (0.11.6, CPU) on this machine: triage accuracy 4/4, median alert → runbook match 10.48s, median time to healthy 10.9s, 19 SIE calls, guardrail blocked 1/1 destructive action. Classification and guardrail scoring ran on SIE's cross-encoder (see "How SIE is used"); the runbook ranking ran on SIE's encode + score.
+- **What the local run taught us (honest notes, so a re-run does not re-learn them):**
+  - The VM's default `no_proxy` contains bracketed IPv6 (`[::1]`, `[fd8b:...]`) which httpx rejects (`Invalid port: ':1]'`). Both the server and any SIE client must run with a clean `no_proxy=localhost,127.0.0.1,::1` (the egress proxy itself must stay set — direct internet access does not work here). The demo commands below include it.
+  - The first `pip install "sie-server[local]"` failed with `No space left on device` because pip's temp dir defaults to `/tmp`, a 512MB tmpfs, while the torch wheel alone is 900MB. Set `TMPDIR` to a directory on the big disk (the full install downloads ~4GB of torch + CUDA wheels and takes ~35 minutes on this box).
+  - The plain GLiNER small model (`urchade/gliner_small-v2.1`) cannot answer GLiNER2.5-Decide choice questions — it returns `GLiNER requires labels parameter for extraction`. So the local profile classifies with the cross-encoder instead (zero-shot: score each option against the text, softmax), while the serverless profile uses the real GLiNER2.5-Decide choice question. The first wording of the fault options was too generic ("a Service cannot reach its pods" matched every alert); the options are now worded after the runbooks' Symptoms and classify 4/4 at 0.95–1.00. The guardrail asks a two-way safe/destructive question locally (a three-way question let genuinely safe actions land in "uncertain"); it is 7/7 on the demo's actions.
+  - The server died once while loading a third model (cross-encoder) on top of the embedder + GLiNER small at ~1.4GB RSS. After a restart with only the two models the demo needs (embedder + reranker), it held. If it dies again, restart it the same way; the models are cached, so a restart is ~30s plus model warm-up.
+  - Text generation is not served by the local CPU image: `generate("Qwen/Qwen3-0.6B")` is refused with `Model 'Qwen/Qwen3-0.6B' not found` (only the reranker/embedding variants exist in the local bundle). The agent probes generation once, records the refusal, and assembles the triage note from runbook sections + measured facts. On serverless, `generate` is used for the note draft when the server offers it.
 
 ## Layout
 
@@ -117,9 +139,10 @@ sre_agent/         agent.py       the single agent loop
                    demo.py        the demo runner (4 cases)
 scenarios/         Alertmanager webhook payloads for the 4 cases
 tests/             test_offline.py (8 tests, no SIE, no network)
-runs/              per-run evidence (gitignored; a copy of the verified run
-                   is committed under demo-evidence/)
-demo-evidence/     committed copy of the verified offline run's evidence
+runs/              per-run evidence (gitignored; copies of the verified runs
+                   are committed under demo-evidence/)
+demo-evidence/     committed copies of the verified runs' evidence:
+                   20261206T041201Z-live (SIE) and 20261206T032347Z-offline (TF-IDF stand-in)
 ```
 
 ## Credits

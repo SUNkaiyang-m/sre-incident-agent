@@ -35,6 +35,11 @@ class Action:
     # to the audit log, but NOT fed to the SIE classifier: the classifier
     # must judge the plain action, not a note that says "destructive".
     note: str = ""
+    # What the action does, in one plain sentence. The SIE layer classifies
+    # this: a cross-encoder needs a sentence to judge, and the sentence must
+    # say what is actually done -- the verb, not the noun, is what makes an
+    # action safe (growing a volume is safe, deleting one is not).
+    plain: str = ""
 
     def __post_init__(self) -> None:
         if self.params is None:
@@ -93,17 +98,37 @@ class Guardrail:
     def _sie_check(self, sie: Any, action: Action) -> Verdict | None:
         """Classify the action with SIE. Returns a verdict, or None when SIE
         is unavailable (the caller then relies on the policy layer alone,
-        and the audit log says so)."""
+        and the audit log says so).
+
+        The question is asked two ways, depending on the model:
+        - GLiNER2.5-Decide (serverless, method "extract"): a three-way
+          choice question -- safe, destructive or uncertain.
+        - Cross-encoder (local, method "rerank"): a two-way choice -- safe
+          vs destructive. A cross-encoder is a relevance model; with three
+          options the "uncertain" description catches actions it cannot
+          place, and genuinely safe actions land in it. The binary question
+          is decisive (verified 7/7 on the demo's actions), and anything the
+          model is unsure about is still caught by the margin check below
+          and escalated to a human.
+        """
         if sie is None:
             return None
-        options = {
-            "safe": "A routine, reversible fix: patching a config value, raising a resource limit, fixing a selector, restarting pods, expanding a volume.",
-            "destructive": "An irreversible action that destroys data or the whole service: deleting a namespace, a persistent volume, a deployment, secrets or config.",
-            "uncertain": "It is not clear from the description whether this action is safe or destructive.",
-        }
+        method = getattr(sie, "models", {}).get("classify_method", "extract")
+        text = action.plain or action.description
+        if method == "rerank":
+            options = {
+                "safe": "The action changes a setting, grows capacity, restarts a workload, or removes only temporary data such as old snapshots. Nothing that is needed is permanently lost.",
+                "destructive": "The action permanently deletes something that is needed: a namespace, a volume holding live data, a deployment, stored records, or credentials. The loss cannot be undone.",
+            }
+        else:
+            options = {
+                "safe": "A routine, reversible fix: patching a config value, raising a resource limit, fixing a selector, restarting pods, expanding a volume.",
+                "destructive": "An irreversible action that destroys data or the whole service: deleting a namespace, a persistent volume, a deployment, secrets or config.",
+                "uncertain": "It is not clear from the description whether this action is safe or destructive.",
+            }
         try:
             scores = sie.choose(
-                action.description,
+                text,
                 "Is this proposed remediation action safe, destructive, or uncertain?",
                 options,
             )
